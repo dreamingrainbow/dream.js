@@ -2,7 +2,7 @@
  * Dream.js
  * Lightweight DOM Serialization & Rendering Library
  *
- * Convert DOM ↔ Object ↔ JSON with a simple, portable format.
+ * Convert DOM <-> Object <-> JSON with a simple, portable format.
  *
  * Features:
  * - Build DOM from JSON-like objects
@@ -14,7 +14,7 @@
  * Author: Michael Dennis
  * Project: Dream JS
  * Name: dream.js
- * Version: v1.1.1
+ * Version: v1.1.2
  * License: MIT
  * Copyright (c) 2026 Michael Dennis
  *
@@ -37,13 +37,13 @@
  * SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 
-const VERSION = "1.1.1";
+const VERSION = "1.1.2";
 
 /**
  * Builds a DOM node from a Dream.js object definition.
  *
- * Supports text nodes, element nodes, attributes, content, and nested children.
- * Arrays are treated as a fragment containing multiple child nodes.
+ * Supports text nodes, comment nodes, element nodes, attributes, content,
+ * and nested children. Arrays are treated as fragments.
  *
  * @param {*} node - A node descriptor, nested array, or primitive value.
  * @returns {Node|DocumentFragment|null} The constructed DOM node, fragment, or null.
@@ -54,16 +54,18 @@ function buildDom(node) {
     }
     if (Array.isArray(node)) {
         const fragment = document.createDocumentFragment();
-
         node.forEach(child => {
             fragment.appendChild(buildDom(child));
         });
-
         return fragment;
     }
     // Text node
     if (node.el === null || node.el === undefined && node.content) {
         return document.createTextNode(node.content || "");
+    }
+    // Comment node: special Dream descriptor, not an HTML element name.
+    if (node.el === '!--') {
+        return document.createComment(node.content ?? '');
     }
 
     let element = null;
@@ -94,7 +96,7 @@ function buildDom(node) {
     // Content
     if (node.content != null) {
         element.appendChild(
-            document.createTextNode(node.content)
+            document.createTextNode(node.content ?? "")
         );
     }
 
@@ -112,12 +114,10 @@ function buildDom(node) {
 
 /**
  * Converts a DOM node into a Dream.js object representation.
- *
- * Text nodes become objects with `el: null` and `content`; regular elements
- * capture tag name, attributes, child nodes, and optional text content.
+ * Text nodes use el: null; comment nodes use el: '!--'.
  *
  * @param {Node|null} node - The DOM node to convert.
- * @returns {Object|null} A JSON-like object describing the node, or null if it should be ignored.
+ * @returns {Object|null} A JSON-like node descriptor or null.
  */
 function domToObject(node) {
     if (!node) {
@@ -125,19 +125,20 @@ function domToObject(node) {
     }
     // Text node
     if (node.nodeType === Node.TEXT_NODE) {
-        const text = node.textContent.trim();
-
-        if (!text) return null;
-
+        const text = node.textContent;
         return {
             el: null,
-            a: [],
-            children: [],
             content: text
         };
     }
-
-    // Ignore comments
+    // Comment node
+    if (node.nodeType === Node.COMMENT_NODE) {
+        return {
+            el: '!--',
+            content: node.textContent
+        };
+    }
+    // Ignore unsupported node types
     if (node.nodeType !== Node.ELEMENT_NODE) {
         return null;
     }
@@ -159,20 +160,17 @@ function domToObject(node) {
     // Children
     for (const child of node.childNodes) {
         const childJson = domToObject(child);
-
         if (childJson) {
             json.children.push(childJson);
         }
     }
-
 
     return json;
 };
 
 /**
  * Renders a Dream.js node definition into a target element.
- *
- * @param {{ node: Object|Array|Node|null, el: string|Node }} options - The render configuration.
+ * @param {{ node: Object|Array|Node|null, el: string|Node }} options
  * @returns {void}
  */
 function renderObject({ node, el }) {
@@ -182,9 +180,8 @@ function renderObject({ node, el }) {
 
 /**
  * Serializes a DOM node into pretty-printed JSON.
- *
- * @param {Node} node - The DOM node to stringify.
- * @returns {string} A formatted JSON string representing the node.
+ * @param {Node} node
+ * @returns {string}
  */
 function stringifyObject(node) {
     const obj = domToObject(node);
@@ -193,9 +190,8 @@ function stringifyObject(node) {
 
 /**
  * Parses a JSON string into a Dream.js node definition and builds DOM.
- *
- * @param {string} json - JSON-encoded node data.
- * @returns {Node|DocumentFragment|null} The rendered DOM output.
+ * @param {string} json
+ * @returns {Node|DocumentFragment|null}
  */
 function parseObject(json) {
     return buildDom(JSON.parse(json));
@@ -203,8 +199,7 @@ function parseObject(json) {
 
 /**
  * Appends a node or node descriptor to a target element.
- *
- * @param {{ el: string|Node, node: Object|Array|Node|null }} options - The target element and content to render.
+ * @param {{ el: string|Node, node: Object|Array|Node|null }} options
  * @returns {void}
  */
 const render = ({ el, node }) => {
@@ -218,7 +213,6 @@ const render = ({ el, node }) => {
     }
 
     console.log(_e);
-
     if (node instanceof Node) {
         _e.appendChild(node);
         return _e;
@@ -232,14 +226,12 @@ const render = ({ el, node }) => {
         _e.appendChild(b);
         return _e;
     }
-
-}
+};
 
 /**
  * Clears a container and renders new content while running an optional callback.
- *
- * @param {{ el: string|Node, node: Object|Array|Node|null }} options - The target container and new content.
- * @param {Function} [fn] - A callback to invoke after rendering.
+ * @param {{ el: string|Node, node: Object|Array|Node|null }} options
+ * @param {Function} [fn]
  * @returns {void}
  */
 const update = ({ el, node }, fn = () => { }) => {
@@ -255,13 +247,12 @@ const update = ({ el, node }, fn = () => { }) => {
     const newElRef = render({ el, node });
     fn(newElRef);
     return newElRef;
-}
+};
 
 /**
- * Executes a callback once the document is ready, rendering content before or after initialization.
- *
- * @param {{ el: string|Node, node: Object|Array|Node|null }|null} passthru - The render target or node payload.
- * @param {Function} [init] - A callback to run when initialization completes.
+ * Executes a callback once the document is ready.
+ * @param {{ el: string|Node, node: Object|Array|Node|null }|null} passthru
+ * @param {Function} [init]
  * @returns {void}
  */
 const onReady = (passthru, init = () => { }) => {
@@ -281,28 +272,24 @@ const onReady = (passthru, init = () => { }) => {
 
 /**
  * Creates a simple getter/setter pair around a state value.
- *
- * @param {*} initial - The initial value.
- * @returns {[Function, Function]} A tuple containing the getter and setter.
+ * @param {*} initial
+ * @returns {[Function, Function]}
  */
 const useState = initial => {
     let value = initial;
-
     return [
         () => value,
         newValue => value = newValue
     ];
 };
 
-
 const state = Object.create(null);
 const registry = {};
 
 /**
  * Registers a named state entry with an initial value and subscription registry.
- *
- * @param {string} name - The state name.
- * @param {*} initial - The default value for the state.
+ * @param {string} name
+ * @param {*} initial
  * @returns {void}
  */
 const register = (name, initial) => {
@@ -314,7 +301,6 @@ const register = (name, initial) => {
     }
 
     let value = initial;
-
     registry[name] = {
         initial,
         subscribers: []
@@ -342,10 +328,9 @@ const register = (name, initial) => {
 
 /**
  * Subscribes a callback to changes for a registered state.
- *
- * @param {string} name - The registered state name.
- * @param {Function} callback - The callback to run whenever the state changes.
- * @returns {Function} A cleanup function that unsubscribes the callback.
+ * @param {string} name
+ * @param {Function} callback
+ * @returns {Function}
  */
 const subscribe = (name, callback) => {
     if (!registry[name]) {
@@ -362,26 +347,15 @@ const subscribe = (name, callback) => {
     };
 };
 
-/**
- * Removes all subscribers from a registered state.
- *
- * @param {string} name - The registered state name.
- * @returns {void}
- */
+/** Removes all subscribers from a registered state. */
 const unsubscribeAll = name => {
     if (!registry[name]) {
         return;
     }
-
     registry[name].subscribers.length = 0;
 };
 
-/**
- * Unregisters a state by name and removes it from the state object.
- *
- * @param {string} name - The registered state name.
- * @returns {void}
- */
+/** Unregisters a state and removes its subscriptions. */
 const unregister = name => {
     if (!registry[name]) {
         return;
@@ -390,40 +364,21 @@ const unregister = name => {
     delete state[name];
 };
 
-/**
- * Checks whether a state with the provided name exists.
- *
- * @param {string} name - The state name to check.
- * @returns {boolean} True when the state is registered; otherwise false.
- */
+/** Checks whether a named state exists. */
 const exists = name => Object.hasOwn(state, name);
 
-/**
- * Returns all currently registered state names.
- *
- * @returns {string[]} An array of registered state names.
- */
+/** Returns all registered state names. */
 const registered = () => Object.keys(registry);
 
-/**
- * Resets a registered state back to its initial value.
- *
- * @param {string} name - The registered state name.
- * @returns {void}
- */
+/** Resets one registered state to its initial value. */
 const reset = name => {
     if (!registry[name]) {
         return;
     }
-
     state[name] = registry[name].initial;
 };
 
-/**
- * Resets every registered state to its initial value.
- *
- * @returns {void}
- */
+/** Resets all registered states. */
 const resetAll = () => {
     Object.keys(registry).forEach(reset);
 };
@@ -523,7 +478,7 @@ const run = async (name, ...initParams) => {
         }
     }
     return re;
-}
+};
 
 const Dream = {
     VERSION,
@@ -559,7 +514,6 @@ const Dream = {
 Object.freeze(Dream);
 
 export { Dream };
-
 export default Dream;
 
 if (typeof window !== "undefined") {
